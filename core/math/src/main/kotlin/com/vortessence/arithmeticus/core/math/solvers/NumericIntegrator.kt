@@ -3,6 +3,7 @@ package com.vortessence.arithmeticus.core.math.solvers
 import com.vortessence.arithmeticus.core.math.context.MathContext
 import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.pow
 
 /**
  * Numerical definite integration (for the graph and for ∫ in calculations), using adaptive
@@ -109,9 +110,16 @@ object NumericIntegrator {
                     function(1.0 / s) / (s * s)
                 }
                 val head = integrate(function, a, c, context, tolerance)
-                val mapped = integrate(tail, 0.0, 1.0 / c, context, tolerance)
+                if (!head.isFinite()) return Double.NaN
+                val upper = 1.0 / c
                 // cos(x)/(1 + x²): f(1/t)/t² swings infinitely often at t = 0, where the adaptive rule cannot follow
-                head + if (mapped.isNaN() && head.isFinite()) oscillatingTail(function, c, context) else mapped
+                val tailValue = if (tailSwingsNearZero(tail, upper)) {
+                    oscillatingTail(function, c, context)
+                } else {
+                    val mapped = integrate(tail, 0.0, upper, context, tolerance)
+                    if (mapped.isNaN()) oscillatingTail(function, c, context) else mapped
+                }
+                head + tailValue
             }
         }
     }
@@ -119,6 +127,24 @@ object NumericIntegrator {
     private const val TAIL_STEP = 0.05
     private const val TAIL_REACH = 20_000.0
     private const val TAIL_WAVES = 24
+    private const val TAIL_PROBE_SAMPLES = 200
+    private const val TAIL_PROBE_SWINGS = 20
+
+    /** Whether [tail] (mapped from [c, ∞) onto (0, [upper]]) changes sign repeatedly near 0, so adaptive Simpson cannot follow it. */
+    private fun tailSwingsNearZero(tail: (Double) -> Double, upper: Double): Boolean {
+        var changes = 0
+        var last = 0.0
+        for (i in 0..TAIL_PROBE_SAMPLES) {
+            val t = upper * 10.0.pow(-4.0 - 4.0 * i / TAIL_PROBE_SAMPLES)
+            val y = tail(t)
+            if (!y.isFinite()) continue
+            if (y * last < 0) {
+                if (++changes >= TAIL_PROBE_SWINGS) return true
+            }
+            if (y != 0.0) last = y
+        }
+        return false
+    }
 
     /**
      * ∫_c^∞ of a [function] that swings about 0 and dies off (cos(x)/(1 + x²)): the integrals between its sign changes, added up,
@@ -137,9 +163,16 @@ object NumericIntegrator {
             if (y * yNext < 0) {
                 var lo = x
                 var hi = next
+                var yLo = y
                 repeat(60) {
                     val mid = (lo + hi) / 2
-                    if (function(lo) * function(mid) <= 0) hi = mid else lo = mid
+                    val yMid = function(mid)
+                    if (yLo * yMid <= 0) {
+                        hi = mid
+                    } else {
+                        lo = mid
+                        yLo = yMid
+                    }
                 }
                 zeros.add((lo + hi) / 2)
             }

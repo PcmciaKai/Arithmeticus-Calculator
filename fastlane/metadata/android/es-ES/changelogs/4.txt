@@ -1,0 +1,4 @@
+- Corregido el pegado de potencias de potencias: 2^3^2 ahora es 512 y e^-x^2 es e^(−x²), igual que al escribir
+- Resultados exactos para integrales gaussianas impropias: ∫₋∞^∞ e^(−x²) dx = √π
+- Ya no se sugiere «Derivar respecto a y» dentro de dsolve
+- Integrales mucho más rápidas cuando oscilan infinitamente en un extremo, como ∫₀¹ sin(1/x) dx

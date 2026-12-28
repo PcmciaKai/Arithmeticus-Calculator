@@ -59,18 +59,19 @@ class Integral(
                 // sin(x)/x up to ∞: the numbers do not settle, F(∞) is a limit (Si(∞) = π/2)
                 toInfinity(cLower, cUpper, cIntegrand, context)?.let { return it }
                 if (context.shouldStop) return this
+                // sin(1/x) from 0 to 1: infinitely many swings at a bound, spread out to ∞ (try before equal-piece quadrature, which cannot converge on infinite swings)
+                swingsAtBound(cLower, cUpper, cIntegrand, context)?.let { return it }
+                if (context.shouldStop) return this
                 // sin(x²) from 0 to 1000: too many swings for the adaptive rule, not for many equal pieces
                 val from = cLower.evaluateNumerically()
                 val to = cUpper.evaluateNumerically()
                 if (from.isFinite() && to.isFinite()) {
+                    val bindings = HashMap<Variable, Double>(2)
                     val oscillating = MathContext.withContext(context) {
-                        NumericIntegrator.integrateOscillating({ x -> cIntegrand.evaluateNumerically(mapOf(variable to x)) }, from, to, context)
+                        NumericIntegrator.integrateOscillating({ x -> bindings[variable] = x; cIntegrand.evaluateNumerically(bindings) }, from, to, context)
                     }
                     if (context.shouldStop) return this
                     if (oscillating.isFinite()) return Value(oscillating)
-                    // sin(1/x) from 0 to 1: infinitely many swings at a bound, spread out to ∞
-                    swingsAtBound(cLower, cUpper, cIntegrand, context)?.let { return it }
-                    if (context.shouldStop) return this
                 }
                 context.stopWithError(MathIssue.UNDEFINED)
                 return this
@@ -237,9 +238,31 @@ class Integral(
         val from = a.evaluateNumerically()
         val to = b.evaluateNumerically()
         if (!from.isFinite() || !to.isFinite() || from >= to) return null
+        val width = to - from
+        val bindings = HashMap<Variable, Double>(2)
+        // Check for swings that persist arbitrarily close to a bound before doing heavier work:
+        // finite-frequency oscillations like sin(x²) on [0, 1000] calm down in the inner decades
+        val swingingBounds = listOf(a to Value.ONE, b to Value.MINUS_ONE).filter { (bound, sign) ->
+            val edge = bound.evaluateNumerically()
+            val direction = sign.evaluateNumerically()
+            var changes = 0
+            var deepChanges = 0
+            var last = 0.0
+            for (i in 0..SWING_SAMPLES) {
+                bindings[variable] = edge + direction * width * 10.0.pow(-2.0 - 8.0 * i / SWING_SAMPLES)
+                val y = f.evaluateNumerically(bindings)
+                if (!y.isFinite()) continue
+                if (y * last < 0) {
+                    changes++
+                    if (i >= SWING_SAMPLES / 2) deepChanges++
+                }
+                if (y != 0.0) last = y
+            }
+            changes >= MIN_SWINGS && deepChanges >= MIN_SWINGS / 2
+        }
+        if (swingingBounds.isEmpty()) return null
         // Only for the bounds: a pole inside (1/x on [−1, 1], tan(x) on [0, π]) would be cancelled away by the substitution
         if (singularPoints(f, from, to, context)?.isEmpty() != true) return null
-        val width = to - from
         val middle = MathContext.withContext(context) {
             Integral(Value(Real(from + width / 100)), Value(Real(to - width / 100)), f, variable).evaluateNumerically()
         }
@@ -247,19 +270,7 @@ class Integral(
         // u from 1/(b − a) to ∞
         val start = Power(Additions(b, a.negate()), Value.MINUS_ONE)
         val inverse = Power(variable, Value.MINUS_ONE)
-        for ((bound, sign) in listOf(a to Value.ONE, b to Value.MINUS_ONE)) {
-            // Swings there: the sign changes again and again on the way to the bound (a pole changes it once)
-            val edge = bound.evaluateNumerically()
-            val direction = sign.evaluateNumerically()
-            var changes = 0
-            var last = 0.0
-            for (i in 0..SWING_SAMPLES) {
-                val y = f.evaluateNumerically(mapOf(variable to edge + direction * width * 10.0.pow(-2.0 - 8.0 * i / SWING_SAMPLES)))
-                if (!y.isFinite()) continue
-                if (y * last < 0) changes++
-                if (y != 0.0) last = y
-            }
-            if (changes < MIN_SWINGS) continue
+        for ((bound, sign) in swingingBounds) {
             val x = Additions(bound, Multiplications.of(sign, inverse))
             val g = Multiplications.of(f.substituteVariables(mapOf(variable to x)), Power(variable, Value(-2L)))
             val scratch = context.copy()
@@ -283,12 +294,14 @@ class Integral(
         val from = a.evaluateNumerically()
         val to = b.evaluateNumerically()
         if (!from.isFinite() || !to.isFinite() || from == to) return null
+        val antiderivative = Integrator(context).antiderivative(f, variable) ?: return null
         val inset = (to - from) * 1e-9
         val inner = Integral(Value(Real(from + inset)), Value(Real(to - inset)), f, variable)
         val numeric = MathContext.withContext(context) { inner.evaluateNumerically() }
         if (context.shouldStop) return null
         // (Finite but off where the integrand is steep at the bound, e.g. ln(x)/√x: then checked the other way)
-        val exact = (if (numeric.isFinite()) exactValue(a, b, f, numeric, context) else null) ?: integrableAtBound(a, b, f, context)
+        val exact = (if (numeric.isFinite()) exactValue(a, b, f, numeric, context, antiderivative) else null)
+            ?: integrableAtBound(a, b, f, context, antiderivative)
         if (exact == null) return null
         return if (context.mode == CalculationMode.EXACT) exact else Value(Real(exact.evaluateNumerically()))
     }
@@ -299,20 +312,20 @@ class Integral(
      * numbers can: a pole inside (1/x² on [−1, 1]) shows there. F at the bound is its limit, which is infinite where the integral
      * diverges (ln x for 1/x at 0). Null if any of that does not work out.
      */
-    private fun integrableAtBound(a: Value, b: Value, f: Expression, context: MathContext): Expression? {
+    private fun integrableAtBound(a: Value, b: Value, f: Expression, context: MathContext, knownAntiderivative: Expression? = null): Expression? {
         val from = a.evaluateNumerically()
         val to = b.evaluateNumerically()
+        val antiderivative = knownAntiderivative ?: Integrator(context).antiderivative(f, variable) ?: return null
         val margin = (to - from) * 1e-3
         val innerFrom = Value(Real(from + margin))
         val innerTo = Value(Real(to - margin))
         val numeric = MathContext.withContext(context) { Integral(innerFrom, innerTo, f, variable).evaluateNumerically() }
         if (context.shouldStop || !numeric.isFinite()) return null
-        val antiderivative = Integrator(context).antiderivative(f, variable) ?: return null
         val scratch = context.copy()
         val inner = Additions(antiderivative.substituteVariables(mapOf(variable to innerTo)), antiderivative.substituteVariables(mapOf(variable to innerFrom)).negate())
             .evaluateNumerically()
         if (!inner.isFinite() || abs(inner - numeric) > 1e-8 * max(1.0, abs(numeric))) return null
-        val exact = exactValue(a, b, f, null, scratch) ?: return null
+        val exact = exactValue(a, b, f, null, scratch, antiderivative) ?: return null
         return exact.takeIf { !scratch.shouldStop }
     }
 
@@ -321,8 +334,8 @@ class Integral(
      * there is none. F(b) − F(a) is wrong if the integrand has a pole between the bounds (it
      * gives −2 for ∫₋₁¹ 1/x² dx), so the result must agree with the [numeric] value.
      */
-    private fun exactValue(a: Expression, b: Expression, f: Expression, numeric: Double?, context: MathContext): Expression? {
-        val antiderivative = Integrator(context).antiderivative(f, variable) ?: return null
+    private fun exactValue(a: Expression, b: Expression, f: Expression, numeric: Double?, context: MathContext, knownAntiderivative: Expression? = null): Expression? {
+        val antiderivative = knownAntiderivative ?: Integrator(context).antiderivative(f, variable) ?: return null
         val scratch = context.copy()
         // At an infinite bound F(±∞) is a limit, and so is F at a bound where it has no value (x·ln²x at 0), from inside the interval
         fun at(bound: Expression, side: Int): Expression {

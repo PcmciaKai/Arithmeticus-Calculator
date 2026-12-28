@@ -1,0 +1,4 @@
+- Eingefügte Potenzen von Potenzen behoben: 2^3^2 ist jetzt 512 und e^-x^2 ist e^(−x²), wie beim Tippen
+- Exakte Ergebnisse für uneigentliche Gauß-Integrale: ∫₋∞^∞ e^(−x²) dx = √π
+- Kein Hinweis „Nach y ableiten“ mehr innerhalb von dsolve
+- Deutlich schnellere Integrale mit unendlich vielen Schwingungen an einer Grenze, wie ∫₀¹ sin(1/x) dx

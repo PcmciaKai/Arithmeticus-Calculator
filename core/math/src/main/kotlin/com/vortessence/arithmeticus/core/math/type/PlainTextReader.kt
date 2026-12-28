@@ -78,10 +78,25 @@ internal class PlainTextReader(private val text: String, private val decimalComm
             c.isDigit() || c == '.' -> number(nodes, scientific = false)
             c == '(' -> { i++; val inner = sequence(")"); expect(')'); nodes.add(ParenthesesNode(inner)) }
             c == '|' -> { i++; val inner = sequence("|"); expect('|'); nodes.add(FunctionNode("abs", inner)) }
+            c == '√' -> { i++; skipSpaces(); nodes.add(RadicalNode(null, unwrapped(operand()))) }
             c == 'π' -> { i++; nodes.add(ConstantNode("π")) }
             c == '∞' -> { i++; nodes.add(ConstantNode("∞")) }
             c.isLetter() -> word(nodes, spaceBefore = false, single = true)
             else -> fail()
+        }
+        while (true) {
+            val after = i
+            skipSpaces()
+            when {
+                peek() == '^' || at("**") -> { i += if (peek() == '^') 1 else 2; nodes.add(ExponentNode(null, exponent())) }
+                peek() == '²' || peek() == '³' -> {
+                    val power = if (peek() == '²') "2" else "3"
+                    i++
+                    nodes.add(ExponentNode(null, MathString(listOf(NumberNode(power)))))
+                }
+                peek() == '!' && !at("!=") -> { i++; nodes.add(OperatorNode(MathOp.FACTORIAL)) }
+                else -> { i = after; break }
+            }
         }
         return MathString(nodes)
     }
@@ -95,7 +110,8 @@ internal class PlainTextReader(private val text: String, private val decimalComm
             else -> null
         }
         skipSpaces()
-        val value = unwrapped(operand())
+        val raw = operand()
+        val value = if (sign == null) unwrapped(raw) else raw
         return MathString(listOfNotNull(sign) + value.nodes)
     }
 

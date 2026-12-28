@@ -66,6 +66,21 @@ class PasteTextTest {
     }
 
     @Test
+    fun powersOfPowersAssociateRight() {
+        assertEquals("512", valueOf("2^3^2"))
+        assertEquals("512", valueOf("2**3**2"))
+        assertEquals("512", valueOf("2^3²"))
+        assertEquals("64", valueOf("(2^3)^2"))
+        assertEquals("64", valueOf("2^3!"))
+        assertEquals("1/8", valueOf("2^-(1+2)"))
+        assertEquals("512", valueOf("2^(1+2)^2"))
+        assertEquals("1/512", valueOf("2^-3^2"))
+        assertEquals("e^(-x^2)", valueOf("e^-x^2"))
+        assertEquals("e^(-x^2)", valueOf("e^-x²"))
+        assertEquals("sqrt(π)", valueOf("integral(e^-x^2, x, -inf, inf)"))
+    }
+
+    @Test
     fun wordsAreNoMath() {
         for (text in listOf("hello", "hello world", "sin", "", "   ", "(1+2", "1+2)", "[[1, 2], [3]]", "x != 2", "@", "😀", "Dear Sir")) {
             assertNull(text, MathText.fromPlainText(text))

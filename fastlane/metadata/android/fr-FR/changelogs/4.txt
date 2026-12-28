@@ -1,0 +1,4 @@
+- Puissances de puissances collées corrigées : 2^3^2 donne 512 et e^-x^2 donne e^(−x²), comme à la saisie
+- Résultats exacts pour les intégrales gaussiennes impropres : ∫₋∞^∞ e^(−x²) dx = √π
+- N’affiche plus « Dériver par rapport à y » dans dsolve
+- Calcul bien plus rapide des intégrales oscillant infiniment à une borne, comme ∫₀¹ sin(1/x) dx

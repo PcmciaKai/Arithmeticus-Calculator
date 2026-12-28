@@ -80,6 +80,25 @@ class Limit(
             return this
         }
 
+        // Constant factors out: lim (c · g(x)) = c · lim g(x), so √π/2 · erf(x) as x → ∞ stays √π/2 rather than a decimal
+        if (context.mode == CalculationMode.EXACT && !jumps && cBody is Multiplications) {
+            val (constant, varying) = cBody.operands.partition { !it.containsVariable(variable) }
+            if (constant.isNotEmpty() && varying.isNotEmpty()) {
+                val factor = Multiplications.of(*constant.toTypedArray()).canonicalize(context)
+                if (context.shouldStop) return this
+                val scratch = context.copy()
+                val inner = Limit(Multiplications.of(*varying.toTypedArray()), variable, cPoint, side).canonicalize(scratch)
+                if (context.shouldStop) return this
+                if (!scratch.shouldStop && !inner.containsExpressionMatching { it is Limit } &&
+                    !inner.containsExpressionMatching { it is Value && !it.real.isFinite } &&
+                    inner.evaluateNumerically().isFinite()
+                ) {
+                    val product = Multiplications.of(factor, inner).canonicalize(context)
+                    if (!context.shouldStop) return product
+                }
+            }
+        }
+
         return when (val outcome = numericLimit(cBody, cPoint.evaluateNumerically(), emptyMap(), context)) {
             is NumericOutcome.Converges -> {
                 if (context.mode == CalculationMode.EXACT) {

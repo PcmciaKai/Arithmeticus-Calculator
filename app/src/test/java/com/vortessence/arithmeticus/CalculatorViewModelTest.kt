@@ -934,6 +934,20 @@ class CalculatorViewModelTest {
         vm.awaitLiveResult()
         assertEquals(listOf("y"), vm.uiState.value.variableHint?.candidates)
         assertFalse(vm.uiState.value.variableHint!!.isDerivative)
+
+        // dsolve(d/dx(y) = 2x·y): y is the unknown function of x, so do not offer "Differentiate by y"
+        vm.onKeyAction(KeyAction.Clear)
+        vm.onKeyAction(KeyAction.Function("dsolve"))
+        vm.onKeyAction(KeyAction.Derivative)
+        vm.onKeyAction(KeyAction.Variable("y"))
+        vm.onKeyAction(KeyAction.MoveRight)
+        vm.onKeyAction(KeyAction.Operator("="))
+        vm.onKeyAction(KeyAction.Number("2"))
+        vm.onKeyAction(KeyAction.Variable("x"))
+        vm.onKeyAction(KeyAction.Variable("y"))
+        vm.awaitLiveResult()
+        assertTrue(vm.uiState.value.result!!.isSuccess)
+        assertNull(vm.uiState.value.variableHint)
     }
 
     @Test

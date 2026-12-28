@@ -986,6 +986,8 @@ class CalculatorViewModel @JvmOverloads constructor(
     private fun variableHint(expression: MathString, definitions: Map<String, MathString>): VariableHint? {
         fun search(string: MathString, path: List<Int>): VariableHint? {
             for ((index, node) in string.nodes.withIndex()) {
+                // Inside dsolve, d/dx(y) is an ordinary derivative of the unknown function y(x), not ∂/∂x of a constant
+                if (node is FunctionNode && node.name.equals("dsolve", ignoreCase = true)) continue
                 val candidates = MathEngine.otherVariables(node, definitions)
                 if (candidates.isNotEmpty()) return VariableHint(path, index, node is DerivativeNode, candidates)
                 for ((child, sub) in node.subStrings.withIndex()) {

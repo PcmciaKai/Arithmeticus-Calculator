@@ -2,6 +2,7 @@ package com.vortessence.arithmeticus.core.math
 
 import com.vortessence.arithmeticus.core.math.context.MathContext
 import com.vortessence.arithmeticus.core.math.steps.StepRule
+import com.vortessence.arithmeticus.core.math.type.MathText
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
@@ -56,10 +57,16 @@ class SpecialStepsTest {
         // The whole line: √π
         val whole = calc("I[-inf,inf]{e^{-x^2}}")
         assertTrue("${whole.issues}", whole.isSuccess)
+        assertEquals("sqrt(π)", MathText.toPlainText(whole.result))
         assertEquals(Math.sqrt(Math.PI), whole.numericValue, 1e-9)
         val half = calc("I[0,inf]{e^{-x^2}}")
         assertTrue("${half.issues}", half.isSuccess)
+        assertEquals("(sqrt(π))/2", MathText.toPlainText(half.result))
         assertEquals(Math.sqrt(Math.PI) / 2, half.numericValue, 1e-9)
+        val scaled = calc("I[-inf,inf]{e^{-2*x^2}}")
+        assertTrue("${scaled.issues}", scaled.isSuccess)
+        assertEquals("(sqrt(π)sqrt(2))/2", MathText.toPlainText(scaled.result))
+        assertEquals(Math.sqrt(Math.PI / 2), scaled.numericValue, 1e-9)
     }
 
     @Test

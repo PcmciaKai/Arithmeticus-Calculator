@@ -1,0 +1,4 @@
+- Fixed pasted powers of powers: 2^3^2 is now 512 and e^-x^2 is e^(−x²), matching typed input
+- Exact results for improper Gaussian integrals: ∫₋∞^∞ e^(−x²) dx = √π
+- No longer offers "Differentiate by y" inside dsolve
+- Much faster integrals that oscillate infinitely at a bound, such as ∫₀¹ sin(1/x) dx
