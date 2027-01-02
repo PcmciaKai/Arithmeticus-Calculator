@@ -221,6 +221,7 @@ private val HINT_POSITIONS = listOf(Alignment.BottomStart, Alignment.BottomCente
 fun CalculatorKeypad(
     modifier: Modifier = Modifier,
     isLineEmpty: Boolean = true,
+    canBackspace: Boolean = !isLineEmpty,
     inputMode: InputMode = InputMode.DECIMAL,
     onInputModeChange: (InputMode) -> Unit = {},
     angleUnit: AngleUnit = AngleUnit.RADIANS,
@@ -503,7 +504,9 @@ fun CalculatorKeypad(
                     KeyButton(
                         icon = { Icon(Icons.AutoMirrored.Filled.Backspace, contentDescription = null, tint = AccentRed, modifier = Modifier.size(24.dp)) },
                         description = stringResource(R.string.keypad_backspace),
-                        buttonWidth = buttonWidth
+                        buttonWidth = buttonWidth,
+                        repeatOnHold = true,
+                        canRepeat = canBackspace
                     ) { onKeyAction(KeyAction.Backspace) }
 
                     pageGap()
@@ -928,6 +931,10 @@ private fun KeyButton(
     textSize: TextUnit? = null,
     /** What a screen reader says for the key, where [text] is a symbol it would read out badly or the key has none. */
     description: String? = null,
+    /** Keeps invoking [onClick] while held past the long-press timeout (used by Backspace). */
+    repeatOnHold: Boolean = false,
+    /** Whether a held [repeatOnHold] key still has work to do (e.g. false once the cursor is at the start). */
+    canRepeat: Boolean = true,
     onClick: () -> Unit
 ) {
     val defaultBg = when {
@@ -966,77 +973,137 @@ private fun KeyButton(
     var popupCellPx by remember { mutableFloatStateOf(0f) }
     var keyLeftInWindow by remember { mutableFloatStateOf(0f) }
     val windowWidth = LocalWindowInfo.current.containerSize.width
-    val gestureModifier = if (alternates.isEmpty() && upperAlternates.isEmpty()) {
-        Modifier.clickable(onClick = onClick)
-    } else {
-        val interactionSource = remember { MutableInteractionSource() }
-        val cellPx = with(LocalDensity.current) { buttonWidth.toPx() }
-        val currentOnClick by rememberUpdatedState(onClick)
-        // The popup starts with the main function, preselected, so an accidental long press
-        // does what a tap would have done
-        val lowerEntries by rememberUpdatedState(listOf(KeyAlternate(popupLabel ?: AnnotatedString(text.orEmpty()), popupIcon, description, onClick)) + alternates)
-        val upperEntries by rememberUpdatedState(upperAlternates)
-        Modifier
-            .indication(interactionSource, LocalIndication.current)
-            .pointerInput(cellPx) {
-                awaitEachGesture {
-                    val down = awaitFirstDown()
-                    val press = PressInteraction.Press(down.position)
-                    interactionSource.tryEmit(press)
+    val gestureModifier = when {
+        alternates.isEmpty() && upperAlternates.isEmpty() && !repeatOnHold -> Modifier.clickable(onClick = onClick)
+        repeatOnHold -> {
+            val interactionSource = remember { MutableInteractionSource() }
+            val currentOnClick by rememberUpdatedState(onClick)
+            val currentCanRepeat by rememberUpdatedState(canRepeat)
+            Modifier
+                .indication(interactionSource, LocalIndication.current)
+                .pointerInput(view) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown()
+                        val press = PressInteraction.Press(down.position)
+                        interactionSource.tryEmit(press)
 
-                    // Tap if released before the long-press timeout; a scroll cancels
-                    var cancelled = false
-                    val up = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
-                        waitForUpOrCancellation().also { if (it == null) cancelled = true }
-                    }
-                    if (up != null || cancelled) {
-                        if (up != null) {
-                            up.consume()
-                            interactionSource.tryEmit(PressInteraction.Release(press))
-                            currentOnClick()
-                        } else {
-                            interactionSource.tryEmit(PressInteraction.Cancel(press))
+                        // Tap if released before the repeat delay; a scroll or moving off the key cancels
+                        var cancelled = false
+                        val up = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                            waitForUpOrCancellation().also { if (it == null) cancelled = true }
                         }
-                        return@awaitEachGesture
-                    }
-
-                    // Long press: the finger slides over the alternates, lifting it picks one
-                    view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                    val lowerCount = lowerEntries.size
-                    val upperCount = upperEntries.size
-                    val count = maxOf(lowerCount, upperCount)
-                    // The upper row starts where the lower one ends: a cell and the gap to the key above the key's top
-                    val upperRowTop = -(cellPx * CELL_HEIGHT_FACTOR + POPUP_GAP.toPx())
-                    // Opens to the side with more room (right by default); if the entries still do
-                    // not fit there, their cells are narrowed so that they all stay reachable
-                    val roomRight = windowWidth - keyLeftInWindow
-                    val roomLeft = keyLeftInWindow + size.width
-                    popupOpensLeft = count * cellPx > roomRight && roomLeft > roomRight
-                    popupCellPx = minOf(cellPx, (if (popupOpensLeft) roomLeft else roomRight) / count)
-                    popupSelection = 0
-                    try {
-                        while (true) {
-                            val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                            change.consume()
-                            if (!change.pressed) {
-                                popupSelection?.let { (lowerEntries + upperEntries).getOrNull(it)?.onSelect?.invoke() }
-                                break
+                        if (up != null || cancelled) {
+                            if (up != null) {
+                                up.consume()
+                                interactionSource.tryEmit(PressInteraction.Release(press))
+                                currentOnClick()
+                            } else {
+                                interactionSource.tryEmit(PressInteraction.Cancel(press))
                             }
-                            val offset = if (popupOpensLeft) size.width - change.position.x else change.position.x
-                            val inUpperRow = upperCount > 0 && change.position.y < upperRowTop
-                            val column = (offset / popupCellPx).toInt().coerceIn(0, (if (inUpperRow) upperCount else lowerCount) - 1)
-                            val selection = if (inUpperRow) lowerCount + column else column
-                            if (selection != popupSelection) {
+                            return@awaitEachGesture
+                        }
+
+                        // Held past the timeout: keep repeating until the finger lifts, moves off the key, or is cancelled
+                        var released = false
+                        try {
+                            while (currentCanRepeat) {
+                                currentOnClick()
                                 view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                popupSelection = selection
+                                var ended = false
+                                withTimeoutOrNull(REPEAT_INTERVAL_MS) {
+                                    waitForUpOrCancellation().also {
+                                        ended = true
+                                        if (it != null) {
+                                            it.consume()
+                                            released = true
+                                        }
+                                    }
+                                }
+                                if (ended) return@awaitEachGesture
                             }
+                            // Nothing left to repeat: keep the key pressed until the finger lifts or leaves
+                            waitForUpOrCancellation()?.let {
+                                it.consume()
+                                released = true
+                            }
+                        } finally {
+                            interactionSource.tryEmit(
+                                if (released) PressInteraction.Release(press) else PressInteraction.Cancel(press)
+                            )
                         }
-                    } finally {
-                        popupSelection = null
-                        interactionSource.tryEmit(PressInteraction.Release(press))
                     }
                 }
-            }
+        }
+        else -> {
+            val interactionSource = remember { MutableInteractionSource() }
+            val cellPx = with(LocalDensity.current) { buttonWidth.toPx() }
+            val currentOnClick by rememberUpdatedState(onClick)
+            // The popup starts with the main function, preselected, so an accidental long press
+            // does what a tap would have done
+            val lowerEntries by rememberUpdatedState(listOf(KeyAlternate(popupLabel ?: AnnotatedString(text.orEmpty()), popupIcon, description, onClick)) + alternates)
+            val upperEntries by rememberUpdatedState(upperAlternates)
+            Modifier
+                .indication(interactionSource, LocalIndication.current)
+                .pointerInput(cellPx) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown()
+                        val press = PressInteraction.Press(down.position)
+                        interactionSource.tryEmit(press)
+
+                        // Tap if released before the long-press timeout; a scroll cancels
+                        var cancelled = false
+                        val up = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                            waitForUpOrCancellation().also { if (it == null) cancelled = true }
+                        }
+                        if (up != null || cancelled) {
+                            if (up != null) {
+                                up.consume()
+                                interactionSource.tryEmit(PressInteraction.Release(press))
+                                currentOnClick()
+                            } else {
+                                interactionSource.tryEmit(PressInteraction.Cancel(press))
+                            }
+                            return@awaitEachGesture
+                        }
+
+                        // Long press: the finger slides over the alternates, lifting it picks one
+                        view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                        val lowerCount = lowerEntries.size
+                        val upperCount = upperEntries.size
+                        val count = maxOf(lowerCount, upperCount)
+                        // The upper row starts where the lower one ends: a cell and the gap to the key above the key's top
+                        val upperRowTop = -(cellPx * CELL_HEIGHT_FACTOR + POPUP_GAP.toPx())
+                        // Opens to the side with more room (right by default); if the entries still do
+                        // not fit there, their cells are narrowed so that they all stay reachable
+                        val roomRight = windowWidth - keyLeftInWindow
+                        val roomLeft = keyLeftInWindow + size.width
+                        popupOpensLeft = count * cellPx > roomRight && roomLeft > roomRight
+                        popupCellPx = minOf(cellPx, (if (popupOpensLeft) roomLeft else roomRight) / count)
+                        popupSelection = 0
+                        try {
+                            while (true) {
+                                val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                                change.consume()
+                                if (!change.pressed) {
+                                    popupSelection?.let { (lowerEntries + upperEntries).getOrNull(it)?.onSelect?.invoke() }
+                                    break
+                                }
+                                val offset = if (popupOpensLeft) size.width - change.position.x else change.position.x
+                                val inUpperRow = upperCount > 0 && change.position.y < upperRowTop
+                                val column = (offset / popupCellPx).toInt().coerceIn(0, (if (inUpperRow) upperCount else lowerCount) - 1)
+                                val selection = if (inUpperRow) lowerCount + column else column
+                                if (selection != popupSelection) {
+                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                    popupSelection = selection
+                                }
+                            }
+                        } finally {
+                            popupSelection = null
+                            interactionSource.tryEmit(PressInteraction.Release(press))
+                        }
+                    }
+                }
+        }
     }
 
     Box(
@@ -1141,6 +1208,9 @@ private val COMPACT_HINTS_KEY_SIZE = 72.dp
 
 /** How long the keypad rests after scrolling before it settles on its page (the fling of a swipe starts within this). */
 private const val SETTLE_DELAY_MS = 100L
+
+/** Interval between repeated invocations while a repeating key (Backspace) is held down. */
+private const val REPEAT_INTERVAL_MS = 70L
 
 /** The size of the names of the operators on the programmer keys (AND, OR, XOR, NOT, <<, >>, mod). */
 private val PROGRAMMER_KEY_TEXT = 18.sp

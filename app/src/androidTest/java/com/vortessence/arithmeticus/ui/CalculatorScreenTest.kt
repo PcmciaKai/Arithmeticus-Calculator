@@ -121,4 +121,30 @@ class CalculatorScreenTest {
         compose.onNodeWithText("Undo").performClick()
         compose.waitUntil(5_000) { compose.onAllNodes(described("1 + 1")).fetchSemanticsNodes().isNotEmpty() }
     }
+
+    @Test
+    fun holdingBackspaceDeletesContinuously() {
+        key("1"); key("+"); key("2"); key("3")
+        compose.waitUntil(5_000) { compose.onAllNodes(described("1 + 23")).fetchSemanticsNodes().isNotEmpty() }
+
+        val backspace = compose.onNodeWithContentDescription(compose.activity.getString(R.string.keypad_backspace))
+        // A short tap deletes only the last item
+        backspace.performClick()
+        compose.waitUntil(5_000) { compose.onAllNodes(described("1 + 2")).fetchSemanticsNodes().isNotEmpty() }
+
+        // Holding continues deleting until the line is empty
+        val clearAll = hasContentDescription(compose.activity.getString(R.string.a11y_clear_all))
+        backspace.performTouchInput { down(center) }
+        try {
+            compose.waitUntil(5_000) { compose.onAllNodes(clearAll).fetchSemanticsNodes().isNotEmpty() }
+        } finally {
+            backspace.performTouchInput { up() }
+        }
+
+        // Subsequent typing and tapping Backspace continue to work after releasing a hold
+        key("9")
+        compose.waitUntil(5_000) { compose.onAllNodes(described("9")).fetchSemanticsNodes().isNotEmpty() }
+        backspace.performClick()
+        compose.waitUntil(5_000) { compose.onAllNodes(clearAll).fetchSemanticsNodes().isNotEmpty() }
+    }
 }

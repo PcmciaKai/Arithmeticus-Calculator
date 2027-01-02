@@ -134,6 +134,10 @@ data class CalculatorUiState(
     /** What was just removed from the history and can be brought back, until the message about it was shown. */
     val undoOffer: UndoOffer? = null
 ) {
+    /** Whether Backspace has anything to delete or step back into from the current cursor position. */
+    val canBackspace: Boolean
+        get() = selectionRange?.isEmpty() == false || cursorPath.size > 1 || (cursorPath.lastOrNull() ?: 0) > 0
+
     /**
      * Variables defined with ":=" by calculations in the history; the newest definition of a
      * name wins. A variable stays defined until its definition is removed from the history.

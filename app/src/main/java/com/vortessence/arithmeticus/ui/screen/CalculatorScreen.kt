@@ -434,6 +434,7 @@ private fun CalculatorScreenContent(viewModel: CalculatorViewModel, uiState: Cal
             ) {
                 CalculatorKeypad(
                     isLineEmpty = uiState.expression.isEmpty,
+                    canBackspace = uiState.canBackspace,
                     inputMode = uiState.inputMode,
                     onInputModeChange = { viewModel.setInputMode(it) },
                     angleUnit = uiState.angleUnit,

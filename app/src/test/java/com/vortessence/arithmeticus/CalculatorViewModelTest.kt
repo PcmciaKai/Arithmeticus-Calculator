@@ -2844,4 +2844,31 @@ class CalculatorViewModelTest {
         }
         assertFalse(vm.uiState.value.hasSteps)
     }
+
+    @Test
+    fun canBackspaceReflectsCursorAndSelectionState() {
+        val vm = newViewModel()
+        // Empty line: nothing to delete
+        assertFalse(vm.uiState.value.canBackspace)
+
+        vm.onKeyAction(KeyAction.Number("1"))
+        vm.onKeyAction(KeyAction.Number("2"))
+        assertTrue(vm.uiState.value.canBackspace)
+
+        // Cursor moved to the very start of the line without a selection: nothing before cursor
+        vm.setCursorPath(listOf(0))
+        assertFalse(vm.uiState.value.canBackspace)
+
+        // With a selection, Backspace can delete the selected range
+        vm.selectAll()
+        assertTrue(vm.uiState.value.canBackspace)
+
+        // Deleting everything brings canBackspace back to false
+        vm.onKeyAction(KeyAction.Backspace)
+        assertFalse(vm.uiState.value.canBackspace)
+
+        // Inside a composite node (even at position 0 of its first child), Backspace can unwrap/step out
+        vm.onKeyAction(KeyAction.Sqrt)
+        assertTrue(vm.uiState.value.canBackspace)
+    }
 }
