@@ -14,6 +14,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.vortessence.arithmeticus.model.constants.ConstantsDb
 import com.vortessence.arithmeticus.model.constants.MathConstant
+import com.vortessence.arithmeticus.ui.math.ConstantSymbol
+import com.vortessence.arithmeticus.ui.math.LocalDigitGrouping
+import com.vortessence.arithmeticus.ui.math.formatConstantValue
+import com.vortessence.arithmeticus.ui.math.searchableConstantSymbol
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import com.vortessence.arithmeticus.R
@@ -33,6 +37,7 @@ fun ConstantsDialog(
             ConstantsDb.items.filter {
                 resources.getString(it.name).contains(searchQuery, ignoreCase = true) ||
                         it.symbol.contains(searchQuery, ignoreCase = true) ||
+                        searchableConstantSymbol(it.symbol).contains(searchQuery, ignoreCase = true) ||
                         resources.getString(it.category).contains(searchQuery, ignoreCase = true)
             }
         }
@@ -89,11 +94,11 @@ private fun ConstantItemRow(constant: MathConstant, onClick: () -> Unit) {
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = constant.symbol,
+                    ConstantSymbol(
+                        symbol = constant.symbol,
                         fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Bold
                     )
                     Text(
                         text = stringResource(constant.name),
@@ -103,8 +108,8 @@ private fun ConstantItemRow(constant: MathConstant, onClick: () -> Unit) {
                     )
                 }
                 Text(
-                    text = "${constant.valueString} ${constant.unit ?: ""}".trim(),
-                    fontSize = 11.sp,
+                    text = formatConstantValue(constant.valueString, constant.unit, LocalDigitGrouping.current),
+                    fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }

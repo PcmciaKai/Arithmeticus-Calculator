@@ -338,10 +338,10 @@ internal fun groupDigits(nodes: List<MathNode>): Map<Int, String> {
  * aligned on it, so a fraction bar stays level with the operators even when its numerator and
  * denominator differ in height.
  */
-private val MathAxis = HorizontalAlignmentLine(::min)
+internal val MathAxis = HorizontalAlignmentLine(::min)
 
 /** The math axis of this placeable, or its vertical centre when it has none (plain text). */
-private fun Placeable.mathAxis(): Int =
+internal fun Placeable.mathAxis(): Int =
     this[MathAxis].takeIf { it != AlignmentLine.Unspecified } ?: (height / 2)
 
 /** Provides the math axis of the content, its vertical centre when the content has none. */
@@ -525,11 +525,11 @@ private fun MathNodeView(
             )
         }
         is ConstantNode -> {
-            Text(
-                text = node.name,
+            ConstantSymbol(
+                symbol = node.name,
                 fontSize = fontSize,
-                fontWeight = FontWeight.Medium,
-                color = accentColor
+                color = accentColor,
+                fontWeight = FontWeight.Medium
             )
         }
         is AnsNode -> {
