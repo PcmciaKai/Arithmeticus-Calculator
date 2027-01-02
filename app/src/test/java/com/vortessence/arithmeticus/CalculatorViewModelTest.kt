@@ -47,6 +47,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.job
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -2732,5 +2733,115 @@ class CalculatorViewModelTest {
         val vm = newViewModel()
         vm.addGraphLine()
         assertTrue(vm.uiState.value.expression.isEmpty)
+    }
+
+    @Test
+    fun switchingAngleUnitDoesNotDropTheStepsPill() = runBlocking {
+        val vm = newViewModel()
+        // x² + y² = 4 (from issue #3)
+        vm.onKeyAction(KeyAction.Variable("x"))
+        vm.onKeyAction(KeyAction.Square)
+        vm.onKeyAction(KeyAction.Operator("+"))
+        vm.onKeyAction(KeyAction.Variable("y"))
+        vm.onKeyAction(KeyAction.Square)
+        vm.onKeyAction(KeyAction.Operator("="))
+        vm.onKeyAction(KeyAction.Number("4"))
+        vm.awaitLiveResult()
+        vm.awaitSteps()
+        assertTrue(vm.uiState.value.hasSteps)
+
+        val observed = java.util.concurrent.CopyOnWriteArrayList<Boolean>()
+        val collector = launch(Dispatchers.Unconfined) {
+            vm.uiState.collect { observed.add(it.hasSteps) }
+        }
+        try {
+            vm.toggleAngleUnit()
+            delay(150)
+            vm.toggleAngleUnit()
+            delay(150)
+        } finally {
+            collector.cancel()
+        }
+        assertTrue("hasSteps should stay true across RAD/DEG switches, saw: $observed", observed.all { it })
+        assertTrue(vm.uiState.value.hasSteps)
+    }
+
+    @Test
+    fun switchingAngleUnitDoesNotDropTransformsOrPercentHint() = runBlocking {
+        val vm = newViewModel()
+        // (x + 1)² has EXPAND transform
+        vm.onKeyAction(KeyAction.LeftParen)
+        vm.onKeyAction(KeyAction.Variable("x"))
+        vm.onKeyAction(KeyAction.Operator("+"))
+        vm.onKeyAction(KeyAction.Number("1"))
+        vm.onKeyAction(KeyAction.RightParen)
+        vm.onKeyAction(KeyAction.Square)
+        vm.awaitLiveResult()
+        var attempts = 0
+        while (vm.uiState.value.transforms.isEmpty() && attempts < 100) {
+            delay(20)
+            attempts++
+        }
+        assertTrue(vm.uiState.value.transforms.isNotEmpty())
+
+        val transformCounts = java.util.concurrent.CopyOnWriteArrayList<Int>()
+        val collector1 = launch(Dispatchers.Unconfined) {
+            vm.uiState.collect { transformCounts.add(it.transforms.size) }
+        }
+        try {
+            vm.toggleAngleUnit()
+            delay(150)
+        } finally {
+            collector1.cancel()
+        }
+        assertTrue("transforms should stay non-empty across RAD/DEG switch, saw: $transformCounts", transformCounts.all { it > 0 })
+
+        // 200 + 10% has a percent hint
+        vm.onKeyAction(KeyAction.Clear)
+        listOf("2", "0", "0").forEach { vm.onKeyAction(KeyAction.Number(it)) }
+        vm.onKeyAction(KeyAction.Operator("+"))
+        listOf("1", "0").forEach { vm.onKeyAction(KeyAction.Number(it)) }
+        vm.onKeyAction(KeyAction.Operator("%"))
+        vm.awaitLiveResult()
+        attempts = 0
+        while (vm.uiState.value.percentHint == null && attempts < 100) {
+            delay(20)
+            attempts++
+        }
+        assertNotNull(vm.uiState.value.percentHint)
+
+        val hintsPresent = java.util.concurrent.CopyOnWriteArrayList<Boolean>()
+        val collector2 = launch(Dispatchers.Unconfined) {
+            vm.uiState.collect { hintsPresent.add(it.percentHint != null) }
+        }
+        try {
+            vm.toggleAngleUnit()
+            delay(150)
+        } finally {
+            collector2.cancel()
+        }
+        assertTrue("percentHint should stay non-null across RAD/DEG switch, saw: $hintsPresent", hintsPresent.all { it })
+    }
+
+    @Test
+    fun editingFromStepsExpressionToNoStepsClearsStepsPill() = runBlocking {
+        val vm = newViewModel()
+        // x + x has steps; deleting "+ x" leaves "x" which has none
+        vm.onKeyAction(KeyAction.Variable("x"))
+        vm.onKeyAction(KeyAction.Operator("+"))
+        vm.onKeyAction(KeyAction.Variable("x"))
+        vm.awaitLiveResult()
+        vm.awaitSteps()
+        assertTrue(vm.uiState.value.hasSteps)
+
+        vm.onKeyAction(KeyAction.Backspace)
+        vm.onKeyAction(KeyAction.Backspace)
+        vm.awaitLiveResult()
+        var attempts = 0
+        while (vm.uiState.value.hasSteps && attempts < 100) {
+            delay(20)
+            attempts++
+        }
+        assertFalse(vm.uiState.value.hasSteps)
     }
 }

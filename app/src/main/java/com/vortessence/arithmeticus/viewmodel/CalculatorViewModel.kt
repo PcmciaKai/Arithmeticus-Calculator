@@ -304,28 +304,30 @@ class CalculatorViewModel @JvmOverloads constructor(
                     _uiState.update {
                         if (it.isFor(input)) {
                             it.copy(
-                                result = res, showResultError = false, hasSteps = false, transforms = emptyList(), percentHint = null,
+                                result = res,
+                                showResultError = false,
+                                // Keep the current "Steps" pill and percent hint while the new ones are
+                                // worked out for a valid result, so recalculating (e.g. toggling RAD/DEG)
+                                // does not make the pill vanish and reappear.
+                                hasSteps = res.isSuccess && it.hasSteps,
+                                transforms = if (res.isSuccess) it.transforms else emptyList(),
+                                percentHint = it.percentHint.takeIf { res.isSuccess && (MathEngine.percentOfFirstAlternative(input.expression) != null) },
                                 // Not while the line is unfinished: d/dx(y + is not yet a question
                                 variableHint = if (MathIssue.SYNTAX_ERROR in res.issues) null else variableHint(input.expression, input.snapshot.variables)
                             )
                         } else it
                     }
-                    percentHint(input.expression, res, context)?.let { hint ->
-                        _uiState.update { if (it.isFor(input)) it.copy(percentHint = hint) else it }
-                    }
+                    if (!res.isSuccess) return@collectLatest
+                    val hint = percentHint(input.expression, res, context)
+                    _uiState.update { if (it.isFor(input)) it.copy(percentHint = hint) else it }
                     // Finding out whether there are steps can take as long as the calculation: the
                     // result is shown first, the "Steps" pill follows
-                    if (res.isSuccess) {
-                        // The steps are kept for the sheet: working them out is what tells whether there are any
-                        val solution = MathEngine.steps(input.expression, context)
-                        cachedSteps = CachedSteps(input, solution)
-                        if (solution != null) {
-                            _uiState.update { if (it.isFor(input)) it.copy(hasSteps = true) else it }
-                        }
-                        val forms = MathEngine.transforms(input.expression, context)
-                        if (forms.isNotEmpty()) {
-                            _uiState.update { if (it.isFor(input)) it.copy(transforms = forms) else it }
-                        }
+                    // The steps are kept for the sheet: working them out is what tells whether there are any
+                    val solution = MathEngine.steps(input.expression, context)
+                    cachedSteps = CachedSteps(input, solution)
+                    val forms = MathEngine.transforms(input.expression, context)
+                    _uiState.update {
+                        if (it.isFor(input)) it.copy(hasSteps = solution != null, transforms = forms) else it
                     }
                 }
         }
@@ -563,8 +565,8 @@ class CalculatorViewModel @JvmOverloads constructor(
 
     private class CachedSteps(val input: LiveInput, val solution: Solution?)
 
-    /** Whether this is still the line [input] was calculated for: the same expression with the same seed (its random numbers). */
-    private fun CalculatorUiState.isFor(input: LiveInput) = expression == input.expression && randomSeed == input.snapshot.randomSeed
+    /** Whether this is still the line and settings [input] was calculated for. */
+    private fun CalculatorUiState.isFor(input: LiveInput) = expression == input.expression && snapshot() == input.snapshot
 
     private fun CalculatorUiState.snapshot() =
         CalculationSnapshot(angleUnit, unitSystem, decimalPlaces, ans(), variables(), complexNumbers, language, randomSeed, physicalTemperatures)
@@ -1286,7 +1288,16 @@ class CalculatorViewModel @JvmOverloads constructor(
         if (example.contains { it is ConstantNode && it.name == "i" }) enableComplexNumbers()
         val nextSeed = seedSource()
         _uiState.update {
-            it.copy(expression = example.copy(), cursorPath = listOf(example.length), selectionRange = null, result = null, randomSeed = nextSeed)
+            it.copy(
+                expression = example.copy(),
+                cursorPath = listOf(example.length),
+                selectionRange = null,
+                result = null,
+                hasSteps = false,
+                transforms = emptyList(),
+                percentHint = null,
+                randomSeed = nextSeed
+            )
         }
     }
 
@@ -1440,6 +1451,9 @@ class CalculatorViewModel @JvmOverloads constructor(
                 selectionRange = null,
                 // Not the result of the line that was there: its numbers are another draw
                 result = null,
+                hasSteps = false,
+                transforms = emptyList(),
+                percentHint = null,
                 randomSeed = nextSeed
             )
         }
@@ -2196,6 +2210,9 @@ class CalculatorViewModel @JvmOverloads constructor(
                     cursorPath = listOf(0),
                     selectionRange = null,
                     result = null,
+                    hasSteps = false,
+                    transforms = emptyList(),
+                    percentHint = null,
                     randomSeed = nextSeed
                 )
             }
